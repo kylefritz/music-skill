@@ -13,13 +13,13 @@ you check, and one picture you look at.** Making a track is seed → read the sc
 → fix. Understanding audio is `look` → read the timeline and the sheet → judge. Delivering is
 `check`, so "it's the right loudness and won't clip" is a fact.
 
-Needs [uv](https://docs.astral.sh/uv/) and ffmpeg. Every command runs as
-`uv run --no-project --with numpy --with scipy --with pillow python -I <script> …`, written `RUN` below.
+Needs [uv](https://docs.astral.sh/uv/) and ffmpeg. `uv run --script` reads each script's own
+dependency list, so there is nothing to install first.
 
 ## Making a track: banger.py
 
 ```bash
-RUN $S/banger.py --seed 4242 --out <scratch>/b4242
+uv run --script $S/banger.py --seed 4242 --out <scratch>/b4242
 ```
 
 A 72-bar house or techno track takes about 10 seconds: `track.wav` (48 kHz stereo, -14 LUFS),
@@ -105,7 +105,7 @@ stays in key. The weights between rules are a simplification, not fitted to list
 ## Listening: look
 
 ```bash
-RUN $S/listen.py look TRACK --sheet <scratch>/sheet.png
+uv run --script $S/listen.py look TRACK --sheet <scratch>/sheet.png
 ```
 
 Works on anything ffmpeg decodes, including a video's sound and music from a generative model.
@@ -141,7 +141,7 @@ How far to trust it, measured on 24 tracks rendered with known answers:
 ## Stems against each other: mix
 
 ```bash
-RUN $S/listen.py mix <scratch>/b4242/stems
+uv run --script $S/listen.py mix <scratch>/b4242/stems
 ```
 
 Per stem: loudness and where its energy sits. Then the pairs that cover each other most (same
@@ -160,12 +160,17 @@ parts fighting for one space: move one in time, pitch or level.
 | Stereo correlation under 120 Hz below 0.6 | bass may vanish in mono (phones, clubs) |
 
 ```bash
-RUN $S/listen.py check TRACK --lufs -14 --peak -1 --seconds 30 --bpm 124
+uv run --script $S/listen.py check TRACK --lufs -14 --peak -1 --seconds 30 --bpm 124
 ```
 
 `check` must pass before you hand a file over; it exits 1 on a miss. It also fails clipping and
 silence at the start. Music from a model needs this most: one generated bed measured +3.2 dBTP
-with 2,121 clipped samples. Fix with ffmpeg (`loudnorm=I=-14:TP=-1.5:LRA=11`), then check again.
+with 2,121 clipped samples. `level` fixes loudness and peaks in one step, and can cut to a length with
+a fade; samples that were already clipped stay clipped, so make another take if there are many:
+
+```bash
+uv run --script $S/listen.py level TRACK OUT.wav --lufs -22 --seconds 30
+```
 
 ## Delivering
 
@@ -181,7 +186,9 @@ with 2,121 clipped samples. Fix with ffmpeg (`loudnorm=I=-14:TP=-1.5:LRA=11`), t
 `banger.py` makes four-on-the-floor electronic music from oscillators and noise. It has no
 samples, no vocals and no other genres, and its mix is darker and narrower than a mastered
 release (the demo's mids sit 17 dB under its bass). For acoustic instruments, a song, or a named
-mood, use a music model or a library track, then run `look` and `check` on what comes back. What
+mood, use a music model or a library track, then run `look`, `level` and `check` on what comes back.
+On a Mac with Apple silicon, [Stable Audio 3](https://huggingface.co/stabilityai/stable-audio-3-optimized)
+runs locally (instrumental; read its license for commercial use). What
 this gives you instead: exact tempo, key and length, the same result from the same seed, stems,
 MIDI, nothing to license, and a reason for every note.
 
@@ -194,5 +201,5 @@ MIDI, nothing to license, and a reason for every note.
 | Comparing `fit` across tracks | It ranks patterns inside one track only |
 | Trusting the key on a 10-second clip | Give both top candidates |
 | Handing over the WAV without `check` | `check` it, and check the encoded copy too |
-| Music from a model used as-is | `look` first: clipping and +dBTP peaks are common |
+| Music from a model used as-is | `look`, then `level`: clipping and +dBTP peaks are common |
 | A bed fighting the voice | `--lufs -22 --mute lead`, and keep 1-4 kHz clear |

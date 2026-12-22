@@ -1,7 +1,11 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy", "scipy"]
+# ///
 """banger.py - make a house or techno track from a seed: search, listen, arrange, render, master.
 
-    uv run --no-project --with numpy --with scipy python banger.py --seed 4242 --out /abs/dir
+    uv run --script banger.py --seed 4242 --out /abs/dir      (it brings its own dependencies)
     ... --style deep-house --bpm 122 --key A --bars 24
     ... --seconds 30 --lufs -22 --mute lead        # a bed that ends with a 30 s film
     ... --stems                                     # also write one WAV per instrument
@@ -27,7 +31,9 @@ from scipy import ndimage, signal
 import audio
 import groove
 from audio import SR
+from skill_events import Run
 
+LOG = Run("music-skill")
 TAIL = 2.5          # seconds of reverb ring-out after the last bar
 DRUMS = ("kick", "clap", "hat", "ohat", "perc", "ride")
 BUS = {**{d: "drums" for d in DRUMS}, "bass": "bass", "chords": "music", "lead": "music", "fx": "fx"}
@@ -550,6 +556,7 @@ def main():
     ap.add_argument("--out", help="output folder (default ./banger-<seed>)")
     a = ap.parse_args()
 
+    LOG.start("banger")
     began = time.time()
     seed = a.seed if a.seed is not None else random.randrange(1000, 10000)
     key = groove.NOTE.index(a.key) if a.key else None
@@ -594,6 +601,7 @@ def main():
         f.write(text + "\n")
     with open(os.path.join(out, "score.json"), "w") as f:
         json.dump(groove.to_json(g, pat, report, plan), f, indent=1)
+    LOG.count(seconds=round(len(track) / SR, 1), bars=bars, bpm=round(g.bpm, 1), stems=len(tape.stems) if a.stems else 0)
     print(text)
     print(out)
 
