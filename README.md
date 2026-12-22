@@ -29,7 +29,8 @@ my own code, the same idea and the same sources.
   for a bed under a voice, `--stems`, and always a MIDI file.
 - **Listens to anything**: `listen.py look` gives tempo, key, loudness, true peak, balance, stereo
   width and a timeline that shows the intro, breakdown and drop. `check` passes or fails a file
-  against targets. `mix` shows which stems cover each other.
+  against targets. `level` cuts, fades and brings any track to a loudness under a true-peak ceiling.
+  `mix` shows which stems cover each other.
 
 ## Install
 
@@ -48,7 +49,7 @@ Needs [uv](https://docs.astral.sh/uv/) and ffmpeg. Then ask Claude:
 ## Make one
 
 ```text
-$ uv run --no-project --with numpy --with scipy python scripts/banger.py --seed 4242 --out b4242
+$ uv run --script scripts/banger.py --seed 4242 --out b4242
 seed 4242  Melodic techno  122 BPM  G minor  swing 1%  chords: pluck
 timing ms: hat +5  clap -5  perc +4  bass +4
 
@@ -85,7 +86,7 @@ is how it auditions seeds.
 ## Listen to one
 
 ```text
-$ uv run --no-project --with numpy --with scipy --with pillow python -I scripts/listen.py look b4242/track.wav
+$ uv run --script scripts/listen.py look b4242/track.wav
 track.wav  2:24.1  122.0 BPM (strength 7.9)  G minor (score 1.62; next Eb major 1.61)
   loudness -14.0 LUFS  true peak -1.3 dBTP  range 9.3 LU  peak-to-loudness 12.7 dB
   balance, dB under the loudest band  sub -2  bass 0  low mid -8  mid -17  high -24  air -27
@@ -149,8 +150,16 @@ All measured on an M4 Mac mini.
 | `SKILL.md` | the instructions Claude follows |
 | `scripts/groove.py` | the composer: genome, rules, search, arrangement. Standard library only |
 | `scripts/banger.py` | the synth, the listening step, the mix and master, MIDI and WAV out |
-| `scripts/listen.py` | `look`, `check`, `mix` and the sheet |
+| `scripts/listen.py` | `look`, `check`, `level`, `mix` and the sheet |
 | `scripts/audio.py` | BS.1770 loudness, true peak, band energy |
+| `scripts/skill_events.py` | the optional run log below |
+
+## Run log
+
+Off unless you turn it on. If `~/.local/state/skill-events` (or `$SKILL_EVENTS_DIR`) exists,
+`banger.py` and `listen.py` append one JSON line per run to `music-skill.jsonl` there: the time, the
+command, whether it worked, how long it took, and counts such as seconds or bars. Never file names or
+content. Nothing is sent anywhere, and the scripts never create the folder. Delete it to stop.
 
 ## TODO
 

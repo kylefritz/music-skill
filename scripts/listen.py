@@ -1,15 +1,23 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy", "scipy", "pillow"]
+# ///
 """listen.py - hear a piece of audio as numbers and one picture, for a reader that can't listen.
 
-    uv run --no-project --with numpy --with scipy --with pillow python -I listen.py look  TRACK [--sheet out.png] [--json]
+    uv run --script listen.py look  TRACK [--sheet out.png] [--json]      (it brings its own dependencies)
     ... listen.py check TRACK --lufs -14 --peak -1 [--seconds 30] [--bpm 124] [--key "G minor"]
     ... listen.py mix   STEMS_DIR | a.wav b.wav ...
+    ... listen.py level TRACK OUT.wav --lufs -22 [--peak -1] [--seconds 30] [--fade 2]
 
 look   tempo, key, loudness, true peak, where the energy sits, stereo width, clipping, and a
        timeline of loudness and band energy that shows the intro, drops and breakdowns. --sheet
        draws it: waveform, spectrogram, six band lanes, loudness curve.
 check  pass or fail against targets, exit 1 on a miss. Run it before handing a file over.
 mix    stems against each other: which pairs fill the same band at the same moment.
+level  a copy at a loudness and under a true-peak ceiling, cut and faded to a length. For any music
+       you were handed or a model made: those often peak over 0 dBTP. Samples that were already
+       clipped stay clipped.
 
 Reads anything ffmpeg can decode (wav, mp3, m4a, flac, the sound of a video).
 """
@@ -17,6 +25,7 @@ import argparse
 import glob
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +35,9 @@ from scipy import ndimage, signal
 
 import audio
 from audio import BAND_EDGES, BAND_NAMES, SR
+from skill_events import Run
+
+LOG = Run("music-skill")
 
 NOTE = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 # Krumhansl & Kessler 1982: how well each of the 12 notes fits a major or a minor key.
@@ -278,6 +290,7 @@ def sheet(path, x, r, out):
 def cmd_look(a):
     x = audio.read_audio(a.file)
     r = analyze(x)
+    LOG.count(seconds=r["seconds"], warnings=len(notes_on(r)))
     print(json.dumps(r, indent=1) if a.json else report(a.file, r))
     if a.sheet:
         sheet(a.file, x, r, a.sheet)
@@ -299,10 +312,42 @@ def cmd_check(a):
         tests.append(("home note", k.split(" ")[0].lower() == a.key.split(" ")[0].lower(), f"{k}, want {a.key}"))
     for name, ok, detail in tests:
         print(f"{'ok  ' if ok else 'FAIL'} {name}: {detail}")
+    LOG.count(seconds=r["seconds"], fails=sum(not t[1] for t in tests))
     sys.exit(0 if all(t[1] for t in tests) else 1)
 
 
+def cmd_level(a):
+    from banger import limit
+    x = audio.read_audio(a.file)
+    if a.seconds:
+        if len(x) < a.seconds * SR - 1:
+            LOG.fail("TooShort")
+            sys.exit(f"{a.file} is {len(x) / SR:.1f} s, shorter than {a.seconds:g} s: make a longer one")
+        x = x[:round(a.seconds * SR)]
+    n = min(round(a.fade * SR), len(x)) if a.seconds or a.fade_out else 0
+    if n:
+        x[-n:] *= np.cos(np.linspace(0, np.pi / 2, n))[:, None]
+    if audio.lufs(x) <= -70:
+        LOG.fail("Silent")
+        sys.exit(f"{a.file} is silent")
+    cut = 0.0
+    for _ in range(4):  # limiting costs loudness; go again
+        x, g = limit(x * 10 ** ((a.lufs - audio.lufs(x)) / 20), a.peak - .3)
+        cut = min(cut, g)
+        if abs(audio.lufs(x) - a.lufs) < .1:
+            break
+    over = audio.true_peak(x) - a.peak
+    if over > 0:
+        x *= 10 ** (-over / 20)
+    audio.write_wav(a.out, x)
+    LOG.count(seconds=round(len(x) / SR, 1), limited_db=round(-cut, 1))
+    print(f"{a.out}  {len(x) / SR:.1f}s  {audio.lufs(x):.1f} LUFS  true peak {audio.true_peak(x):.1f} dBTP  limiter took off up to {-cut:.1f} dB")
+    if cut < -6:
+        print("  ! that much limiting is audible: ask for a lower --lufs")
+
+
 def cmd_mix(a):
+    LOG.count(stems=len(a.stems))
     files = sorted(glob.glob(os.path.join(a.stems[0], "*.wav"))) if os.path.isdir(a.stems[0]) else a.stems
     names = [os.path.splitext(os.path.basename(f))[0] for f in files]
     frames = [audio.band_frames(audio.read_audio(f).mean(axis=1)) for f in files]
@@ -349,8 +394,22 @@ def main():
     p = sub.add_parser("mix")
     p.add_argument("stems", nargs="+")
     p.set_defaults(fn=cmd_mix)
+    p = sub.add_parser("level")
+    p.add_argument("file")
+    p.add_argument("out")
+    p.add_argument("--lufs", type=float, default=-14.0)
+    p.add_argument("--peak", type=float, default=-1.0)
+    p.add_argument("--seconds", type=float, help="cut to this length and fade the end")
+    p.add_argument("--fade", type=float, default=2.0, help="length of that fade")
+    p.add_argument("--fade-out", action="store_true", help="fade the end without cutting")
+    p.set_defaults(fn=cmd_level)
     a = ap.parse_args()
-    a.fn(a)
+    LOG.start(a.cmd)
+    try:
+        a.fn(a)
+    except subprocess.CalledProcessError as e:  # ffmpeg couldn't read it
+        LOG.fail("Unreadable")
+        sys.exit(f"can't read that as audio: {(e.stderr or b'').decode(errors='replace').strip()[-300:]}")
 
 
 if __name__ == "__main__":
